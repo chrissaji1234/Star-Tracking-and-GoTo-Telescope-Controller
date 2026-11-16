@@ -80,9 +80,10 @@
 #define TMC2209_REG_PWM_SCALE       0x71U   /* R, 9+8-bit */
 #define TMC2209_REG_PWM_AUTO        0x72U   /* R, 8+8-bit */
 
-/* --- GCONF (0x00) --- */
-/* Doesn't reset to 0: I_SCALE_ANALOG and MULTISTEP_FILT reset to 1, and
- * INTERNAL_RSENSE and EN_SPREAD_CYCLE are loaded from OTP. */
+/* --- GCONF (0x00) ---
+ * Doesn't reset to 0: I_SCALE_ANALOG and MULTISTEP_FILT reset to 1, and
+ * INTERNAL_RSENSE and EN_SPREAD_CYCLE are loaded from OTP.
+ */
 #define TMC2209_GCONF_I_SCALE_ANALOG_Pos    (0U)
 #define TMC2209_GCONF_I_SCALE_ANALOG_Msk    (0x1UL << TMC2209_GCONF_I_SCALE_ANALOG_Pos)
 #define TMC2209_GCONF_INTERNAL_RSENSE_Pos   (1U)
@@ -119,25 +120,138 @@
 #define TMC2209_NODECONF_SENDDELAY_Pos      (8U)
 #define TMC2209_NODECONF_SENDDELAY_Msk      (0xFUL << TMC2209_NODECONF_SENDDELAY_Pos)
 
+/* --- OTP_PROG (0x04) --- */
+/* Fields not defined */
 
+/* --- OTP_READ (0x05) --- */
+/* Fields not defined */
 
+/* --- IOIN (0x06) --- */
+#define TMC2209_IOIN_ENN_Pos                (0U)
+#define TMC2209_IOIN_ENN_Msk                (0x1UL << TMC2209_IOIN_ENN_Pos)
+#define TMC2209_IOIN_MS1_Pos                (2U)
+#define TMC2209_IOIN_MS1_Msk                (0x1UL << TMC2209_IOIN_MS1_Pos)
+#define TMC2209_IOIN_MS2_Pos                (3U)
+#define TMC2209_IOIN_MS2_Msk                (0x1UL << TMC2209_IOIN_MS2_Pos)
+#define TMC2209_IOIN_DIAG_Pos               (4U)
+#define TMC2209_IOIN_DIAG_Msk               (0x1UL << TMC2209_IOIN_DIAG_Pos)
+#define TMC2209_IOIN_PDN_UART_Pos           (6U)
+#define TMC2209_IOIN_PDN_UART_Msk           (0x1UL << TMC2209_IOIN_PDN_UART_Pos)
+#define TMC2209_IOIN_STEP_Pos               (7U)
+#define TMC2209_IOIN_STEP_Msk               (0x1UL << TMC2209_IOIN_STEP_Pos)
+#define TMC2209_IOIN_SPREAD_EN_Pos          (8U)
+#define TMC2209_IOIN_SPREAD_EN_Msk          (0x1UL << TMC2209_IOIN_SPREAD_EN_Pos)
+#define TMC2209_IOIN_DIR_Pos                (9U)
+#define TMC2209_IOIN_DIR_Msk                (0x1UL << TMC2209_IOIN_DIR_Pos)
+#define TMC2209_IOIN_VERSION_Pos            (24U)
+#define TMC2209_IOIN_VERSION_Msk            (0xFFUL << TMC2209_IOIN_VERSION_Pos)
 
+/* --- FACTORY_CONF (0x07) --- */
+/* Fields not defined */
 
+/* --- IHOLD_IRUN (0x10) --- */
+#define TMC2209_IHOLD_IRUN_IHOLD_Pos        (0U)
+#define TMC2209_IHOLD_IRUN_IHOLD_Msk        (0x1FUL << TMC2209_IHOLD_IRUN_IHOLD_Pos)
+#define TMC2209_IHOLD_IRUN_IRUN_Pos         (8U)
+#define TMC2209_IHOLD_IRUN_IRUN_Msk         (0x1FUL << TMC2209_IHOLD_IRUN_IRUN_Pos)
+#define TMC2209_IHOLD_IRUN_IHOLD_DELAY_Pos  (16U)
+#define TMC2209_IHOLD_IRUN_IHOLD_DELAY_Msk  (0xFUL << TMC2209_IHOLD_IRUN_IHOLD_DELAY_Pos)
 
+/* --- TPOWERDOWN (0x11) --- */
+/* No bit fields */
 
+/* --- TSTEP (0x12) --- */
+/* No bit fields */
 
+/* --- TPWMTHRS (0x13) --- */
+/* No bit fields */
 
+/* --- VACTUAL (0x22) --- */
+/* No bit fields */
 
+/* --- TCOOLTHRS (0x14) --- */
+/* No bit fields */
 
+/* --- SGTHRS (0x40) --- */
+/* No bit fields */
 
+/* --- SG_RESULT (0x41) --- */
+/* No bit fields */
 
+/* --- COOLCONF (0x42) --- */
+/* Fields not defined */
 
+/* --- MSCNT (0x6A) --- */
+/* No bit fields */
 
+/* --- MSCURACT (0x6B) --- */
+/* Fields not defined */
 
+/* --- CHOPCONF (0x6C) ---
+ * Reset default = 0x10000053
+ */
+#define TMC2209_CHOPCONF_TOFF_Pos           (0U)
+#define TMC2209_CHOPCONF_TOFF_Msk           (0xFUL << TMC2209_CHOPCONF_TOFF_Pos)
+#define TMC2209_CHOPCONF_HSTRT_Pos          (4U)
+#define TMC2209_CHOPCONF_HSTRT_Msk          (0x7UL << TMC2209_CHOPCONF_HSTRT_Pos)
+#define TMC2209_CHOPCONF_HEND_Pos           (7U)
+#define TMC2209_CHOPCONF_HEND_Msk           (0xFUL << TMC2209_CHOPCONF_HEND_Pos)
+#define TMC2209_CHOPCONF_TBL_Pos            (15U)
+#define TMC2209_CHOPCONF_TBL_Msk            (0x3UL << TMC2209_CHOPCONF_TBL_Pos)
+#define TMC2209_CHOPCONF_VSENSE_Pos         (17U)
+#define TMC2209_CHOPCONF_VSENSE_Msk         (0x1UL << TMC2209_CHOPCONF_VSENSE_Pos)
+#define TMC2209_CHOPCONF_MRES_Pos           (24U)
+#define TMC2209_CHOPCONF_MRES_Msk           (0xFUL << TMC2209_CHOPCONF_MRES_Pos)
+#define TMC2209_CHOPCONF_INTPOL_Pos         (28U)
+#define TMC2209_CHOPCONF_INTPOL_Msk         (0x1UL << TMC2209_CHOPCONF_INTPOL_Pos)
+#define TMC2209_CHOPCONF_DEDGE_Pos          (29U)
+#define TMC2209_CHOPCONF_DEDGE_Msk          (0x1UL << TMC2209_CHOPCONF_DEDGE_Pos)
+#define TMC2209_CHOPCONF_DISS2G_Pos         (30U)
+#define TMC2209_CHOPCONF_DISS2G_Msk         (0x1UL << TMC2209_CHOPCONF_DISS2G_Pos)
+#define TMC2209_CHOPCONF_DISS2VS_Pos        (31U)
+#define TMC2209_CHOPCONF_DISS2VS_Msk        (0x1UL << TMC2209_CHOPCONF_DISS2VS_Pos)
 
+/* --- DRV_STATUS (0x6F) --- */
+#define TMC2209_DRV_STATUS_OTPW_Pos         (0U)
+#define TMC2209_DRV_STATUS_OTPW_Msk         (0x1UL << TMC2209_DRV_STATUS_OTPW_Pos)
+#define TMC2209_DRV_STATUS_OT_Pos           (1U)
+#define TMC2209_DRV_STATUS_OT_Msk           (0x1UL << TMC2209_DRV_STATUS_OT_Pos)
+#define TMC2209_DRV_STATUS_S2GA_Pos         (2U)
+#define TMC2209_DRV_STATUS_S2GA_Msk         (0x1UL << TMC2209_DRV_STATUS_S2GA_Pos)
+#define TMC2209_DRV_STATUS_S2GB_Pos         (3U)
+#define TMC2209_DRV_STATUS_S2GB_Msk         (0x1UL << TMC2209_DRV_STATUS_S2GB_Pos)
+#define TMC2209_DRV_STATUS_S2VSA_Pos        (4U)
+#define TMC2209_DRV_STATUS_S2VSA_Msk        (0x1UL << TMC2209_DRV_STATUS_S2VSA_Pos)
+#define TMC2209_DRV_STATUS_S2VSB_Pos        (5U)
+#define TMC2209_DRV_STATUS_S2VSB_Msk        (0x1UL << TMC2209_DRV_STATUS_S2VSB_Pos)
+#define TMC2209_DRV_STATUS_OLA_Pos          (6U)
+#define TMC2209_DRV_STATUS_OLA_Msk          (0x1UL << TMC2209_DRV_STATUS_OLA_Pos)
+#define TMC2209_DRV_STATUS_OLB_Pos          (7U)
+#define TMC2209_DRV_STATUS_OLB_Msk          (0x1UL << TMC2209_DRV_STATUS_OLB_Pos)
+#define TMC2209_DRV_STATUS_T120_Pos         (8U)
+#define TMC2209_DRV_STATUS_T120_Msk         (0x1UL << TMC2209_DRV_STATUS_T120_Pos)
+#define TMC2209_DRV_STATUS_T143_Pos         (9U)
+#define TMC2209_DRV_STATUS_T143_Msk         (0x1UL << TMC2209_DRV_STATUS_T143_Pos)
+#define TMC2209_DRV_STATUS_T150_Pos         (10U)
+#define TMC2209_DRV_STATUS_T150_Msk         (0x1UL << TMC2209_DRV_STATUS_T150_Pos)
+#define TMC2209_DRV_STATUS_T157_Pos         (11U)
+#define TMC2209_DRV_STATUS_T157_Msk         (0x1UL << TMC2209_DRV_STATUS_T157_Pos)
+#define TMC2209_DRV_STATUS_CS_ACTUAL_Pos    (16U)
+#define TMC2209_DRV_STATUS_CS_ACTUAL_Msk    (0x1FUL << TMC2209_DRV_STATUS_CS_ACTUAL_Pos)
+#define TMC2209_DRV_STATUS_STEALTH_Pos      (30U)
+#define TMC2209_DRV_STATUS_STEALTH_Msk      (0x1UL << TMC2209_DRV_STATUS_STEALTH_Pos)
+#define TMC2209_DRV_STATUS_STST_Pos         (31U)
+#define TMC2209_DRV_STATUS_STST_Msk         (0x1UL << TMC2209_DRV_STATUS_STST_Pos)
 
+/* --- PWMCONF (0x70) ---
+ * Reset default = 0xC10D0024
+ */
+/* Fields not defined */
 
+ /* --- PWM_SCALE (0x71) --- */
+ /* Fields not defined */
 
-
+ /* --- PWM_AUTO (0x72) --- */
+ /* Fields not defined */
 
 #endif /* TMC2209_REGS_H */
