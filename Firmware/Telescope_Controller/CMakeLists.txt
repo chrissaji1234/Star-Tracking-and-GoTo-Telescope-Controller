@@ -45,12 +45,19 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    ${CMAKE_CURRENT_SOURCE_DIR}/Components/tmc2209/tmc2209.c
+)
+
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/Components/tmc2209/tmc2209.c
+    PROPERTIES COMPILE_OPTIONS "-Wextra;-Wpedantic;-Wconversion"
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP/Inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/Components/tmc2209
 )
 
 # Add project symbols (macros)
