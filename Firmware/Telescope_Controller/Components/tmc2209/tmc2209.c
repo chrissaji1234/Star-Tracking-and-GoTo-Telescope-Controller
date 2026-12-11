@@ -29,7 +29,7 @@
  * CRC-8 used by the chip: polynomial 0x07, seed 0, each byte fed
  * in bit 0 first. Same result as the function in datasheet section 4.2.
  */
-static uint8_t tmc2209_crc(uint8_t *data, uint8_t length)
+static uint8_t tmc2209_crc(const uint8_t *data, uint8_t length)
 {
     uint8_t crc = 0U;
 
@@ -41,11 +41,11 @@ static uint8_t tmc2209_crc(uint8_t *data, uint8_t length)
         {
             if ((crc >> 7) ^ (current_byte & 0x01U))
             {
-                crc = (crc << 1) ^ 0x07U;
+                crc = (uint8_t)((uint8_t)(crc << 1) ^ 0x07U);
             }
             else
             {
-                crc = (crc << 1);
+                crc = (uint8_t)(crc << 1);
             }
             current_byte = current_byte >> 1;
         }
