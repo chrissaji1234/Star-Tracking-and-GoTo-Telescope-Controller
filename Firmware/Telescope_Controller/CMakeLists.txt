@@ -46,10 +46,12 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     ${CMAKE_CURRENT_SOURCE_DIR}/Components/tmc2209/tmc2209.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/BSP/Src/bsp_tmc2209_port.c
 )
 
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/Components/tmc2209/tmc2209.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/BSP/Src/bsp_tmc2209_port.c
     PROPERTIES COMPILE_OPTIONS "-Wextra;-Wpedantic;-Wconversion"
 )
 

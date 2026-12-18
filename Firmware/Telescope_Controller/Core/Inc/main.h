@@ -104,10 +104,8 @@ void Error_Handler(void);
 #define WIFI_UART_TX_GPIO_Port GPIOG
 #define USER_LED_BLUE_Pin GPIO_PIN_7
 #define USER_LED_BLUE_GPIO_Port GPIOB
-#define MOTOR_UART_RX_Pin GPIO_PIN_8
-#define MOTOR_UART_RX_GPIO_Port GPIOB
-#define MOTOR_UART_TX_Pin GPIO_PIN_9
-#define MOTOR_UART_TX_GPIO_Port GPIOB
+#define MOTOR_UART_TX_RX_Pin GPIO_PIN_9
+#define MOTOR_UART_TX_RX_GPIO_Port GPIOB
 #define RA_MOTOR_EN_Pin GPIO_PIN_0
 #define RA_MOTOR_EN_GPIO_Port GPIOE
 
