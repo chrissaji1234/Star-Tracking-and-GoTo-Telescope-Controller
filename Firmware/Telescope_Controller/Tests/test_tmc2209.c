@@ -58,6 +58,7 @@ static const uint8_t k_write_ihold_irun_node1[] = { 0x05, 0x01, 0x90, 0x00,
 #define FAKE_REQUEST_LEN    4U
 #define FAKE_REPLY_LEN      8U
 #define FAKE_FRAME_LEN      8U
+#define FAKE_LOG_LEN        8U
 
 /** A fault the fake can inject into one chosen transaction. */
 typedef enum
@@ -89,6 +90,7 @@ typedef struct
     size_t last_request_len;
     uint8_t last_frame[FAKE_FRAME_LEN];
     size_t last_frame_len;
+    uint8_t written_regs[FAKE_LOG_LEN]; /* Register of each frame, in order */
     bool ctx_ok;                    /* False if any call got the wrong ctx */
 } fake_chip_t;
 
@@ -242,6 +244,12 @@ static tmc2209_status_t fake_write(void *ctx, const uint8_t *frame,
     chip->last_frame_len = frame_len;
     memcpy(chip->last_frame, frame,
            (frame_len < FAKE_FRAME_LEN) ? frame_len : FAKE_FRAME_LEN);
+
+    if ((frame_len >= 3U) && (chip->write_count <= FAKE_LOG_LEN))
+    {
+        chip->written_regs[chip->write_count - 1U] =
+            (uint8_t)(frame[2] & 0x7FU);
+    }
 
     if (chip->write_count == chip->write_fault_at)
     {
@@ -658,6 +666,202 @@ static void test_write_reg_rejects_bad_arguments(void)
 }
 
 /* ------------------------------------------------------------------------- */
+/* tmc2209_setup                                                             */
+/* ------------------------------------------------------------------------- */
+
+#define SETUP_WRITE_COUNT   4U
+
+/* A valid configuration. Each test changes only the field it is about. */
+static tmc2209_config_t valid_config(void)
+{
+    tmc2209_config_t config =
+    {
+        .scale_current_by_vref   = false,
+        .reverse_direction       = false,
+        .reply_delay             = TMC2209_REPLY_DELAY_24_BITS,
+        .standstill_current      = 8U,
+        .run_current             = 20U,
+        .run_to_standstill_delay = 1U,
+        .microstep_res           = TMC2209_MRES_STEP_16,
+        .low_current_range       = false,
+    };
+
+    return config;
+}
+
+/*
+ * The expected values were worked out by hand from the datasheet's register
+ * tables (sections 5.1, 5.2 and 5.5.1), not with the driver's masks. The
+ * registers start with every bit set, so a bit the driver fails to clear
+ * shows up too.
+ */
+static void test_setup_writes_every_register(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+
+    s_chip.regs[TMC2209_REG_NODECONF]   = 0xFFFFFFFFUL;
+    s_chip.regs[TMC2209_REG_GCONF]      = 0xFFFFFFFFUL;
+    s_chip.regs[TMC2209_REG_IHOLD_IRUN] = 0xFFFFFFFFUL;
+    s_chip.regs[TMC2209_REG_CHOPCONF]   = 0xFFFFFFFFUL;
+
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_NODECONF], 0x00000300UL);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GCONF], 0x000001C0UL);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_IHOLD_IRUN], 0x00011408UL);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_CHOPCONF], 0x14000053UL);
+    CHECK_EQ_U32(s_chip.write_count, SETUP_WRITE_COUNT);
+}
+
+/* With two chips on the bus, every read needs the longer reply delay. */
+static void test_setup_writes_nodeconf_first(void)
+{
+    tmc2209_handle_t handle = setup(1U);
+    tmc2209_config_t config = valid_config();
+
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.written_regs[0], TMC2209_REG_NODECONF);
+}
+
+static void test_setup_gconf_choices(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+
+    config.scale_current_by_vref = true;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GCONF], 0x000001C1UL);
+
+    config = valid_config();
+    config.reverse_direction = true;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GCONF], 0x000001C8UL);
+}
+
+static void test_setup_current_limits(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+
+    config.standstill_current = 31U;
+    config.run_current = 31U;
+    config.run_to_standstill_delay = 15U;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_IHOLD_IRUN], 0x000F1F1FUL);
+
+    config.standstill_current = 0U;
+    config.run_current = 0U;
+    config.run_to_standstill_delay = 0U;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_IHOLD_IRUN], 0UL);
+}
+
+/* Each name must give the MRES code that the datasheet lists for it. */
+static void test_setup_microstep_names_match_chip(void)
+{
+    static const struct
+    {
+        tmc2209_mres_step_t step;
+        uint32_t mres;
+    } k_cases[] =
+    {
+        { TMC2209_MRES_STEP_256,      0U },
+        { TMC2209_MRES_STEP_128,      1U },
+        { TMC2209_MRES_STEP_64,       2U },
+        { TMC2209_MRES_STEP_32,       3U },
+        { TMC2209_MRES_STEP_16,       4U },
+        { TMC2209_MRES_STEP_8,        5U },
+        { TMC2209_MRES_STEP_4,        6U },
+        { TMC2209_MRES_STEP_2,        7U },
+        { TMC2209_MRES_STEP_FULLSTEP, 8U },
+    };
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+    size_t i;
+
+    for (i = 0U; i < (sizeof(k_cases) / sizeof(k_cases[0])); i++)
+    {
+        config.microstep_res = k_cases[i].step;
+        CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+        CHECK_EQ_U32((s_chip.regs[TMC2209_REG_CHOPCONF] >> 24) & 0x0FU,
+                     k_cases[i].mres);
+    }
+}
+
+static void test_setup_chopconf_choices(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+
+    /* 256 microsteps and the high range are what the chip resets to */
+    config.microstep_res = TMC2209_MRES_STEP_256;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_CHOPCONF], 0x10000053UL);
+
+    config.low_current_range = true;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_CHOPCONF], 0x10020053UL);
+}
+
+/* A lost write must stop setup, whichever register it was. */
+static void test_setup_stops_at_the_first_failure(void)
+{
+    uint32_t n;
+
+    for (n = 1U; n <= SETUP_WRITE_COUNT; n++)
+    {
+        tmc2209_handle_t handle = setup(0U);
+        tmc2209_config_t config = valid_config();
+
+        s_chip.write_fault = FAULT_LOST;
+        s_chip.write_fault_at = n;
+        CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_WRITE);
+        CHECK_EQ_U32(s_chip.write_count, n);
+
+        handle = setup(0U);
+        s_chip.write_fault = FAULT_TIMEOUT;
+        s_chip.write_fault_at = n;
+        CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_TIMEOUT);
+        CHECK_EQ_U32(s_chip.write_count, n);
+    }
+}
+
+static void test_setup_rejects_bad_settings(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+
+    CHECK_STATUS(tmc2209_setup(NULL, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, NULL), TMC2209_ERR_PARAM);
+    CHECK_EQ_U32(s_chip.write_count, 0U);
+
+    /* 0 is a forgotten field; 0 and 1 are too short for two chips */
+    config.reply_delay = (tmc2209_reply_delay_t)0;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    config.reply_delay = (tmc2209_reply_delay_t)1;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    config.reply_delay = (tmc2209_reply_delay_t)16;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+
+    config = valid_config();
+    config.standstill_current = 32U;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+
+    config = valid_config();
+    config.run_current = 32U;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+
+    config = valid_config();
+    config.run_to_standstill_delay = 16U;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+
+    config = valid_config();
+    config.microstep_res = (tmc2209_mres_step_t)9;
+    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+}
+
+/* ------------------------------------------------------------------------- */
 
 int main(void)
 {
@@ -686,6 +890,15 @@ int main(void)
     RUN_TEST(test_write_reg_passes_send_error_through);
     RUN_TEST(test_write_reg_second_ifcnt_read_errors);
     RUN_TEST(test_write_reg_rejects_bad_arguments);
+
+    RUN_TEST(test_setup_writes_every_register);
+    RUN_TEST(test_setup_writes_nodeconf_first);
+    RUN_TEST(test_setup_gconf_choices);
+    RUN_TEST(test_setup_current_limits);
+    RUN_TEST(test_setup_microstep_names_match_chip);
+    RUN_TEST(test_setup_chopconf_choices);
+    RUN_TEST(test_setup_stops_at_the_first_failure);
+    RUN_TEST(test_setup_rejects_bad_settings);
 
     return test_summary();
 }

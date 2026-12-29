@@ -14,16 +14,27 @@
 #include <stdint.h>
 
 /* Datagram layout: datasheet section 4.1 */
-#define TMC2209_SYNC                0x05U
-#define TMC2209_MASTER_ADDR         0xFFU               /* Address in every read reply */
-#define TMC2209_READ_REQ_LEN        4U                  /* Sync, node, register, CRC */
-#define TMC2209_READ_REPLY_LEN      8U                  /* Sync, 0xFF, register, data x4, CRC */
-#define TMC2209_WRITE_REQ_LEN       8U                  /* Sync, node, register, data x4, CRC */
-#define TMC2209_WRITE_BIT           0x80U /* Bit 7 is set in register address for write */
+#define TMC2209_SYNC                    0x05U
+#define TMC2209_MASTER_ADDR             0xFFU   /* Address in every read reply */
+#define TMC2209_READ_REQ_LEN            4U      /* Sync, node, register, CRC */
+#define TMC2209_READ_REPLY_LEN          8U      /* Sync, 0xFF, register, data x4, CRC */
+#define TMC2209_WRITE_REQ_LEN           8U      /* Sync, node, register, data x4, CRC */
+#define TMC2209_WRITE_BIT               0x80U   /* Bit 7 is set in register
+                                                 address for write */
 
-#define TMC2209_TIMEOUT_MS          20U
-#define TMC2209_NODE_ADDR_MAX       3U
-#define TMC2209_REG_ADDR_MAX        0x7FU   /* Bit 7 is the write flag */
+#define TMC2209_TIMEOUT_MS              20U
+#define TMC2209_NODE_ADDR_MAX           3U
+#define TMC2209_REG_ADDR_MAX            0x7FU   /* Bit 7 is the write flag */
+
+#define TMC2209_SENDDELAY_MIN           2U
+#define TMC2209_SENDDELAY_MAX           15U
+
+#define TMC2209_IHOLD_IRUN_MAX          31U
+#define TMC2209_IHOLD_DELAY_MAX         15U
+
+#define TMC2209_CHOPCONF_MRES_MAX       8U
+#define TMC2209_CHOPCONF_TOFF_DEFAULT   3U
+#define TMC2209_CHOPCONF_HSTRT_DEFAULT  5U
 
 /*
  * CRC-8 used by the chip: polynomial 0x07, seed 0, each byte fed
@@ -84,6 +95,130 @@ static tmc2209_status_t tmc2209_send_write_frame(const tmc2209_handle_t *handle,
     return status;
 }
 
+/*
+ * Builds the whole GCONF value, then writes it once. Every bit not set here
+ * is written as 0: StealthChop on, external sense resistors, INDEX pin at its
+ * default output, test mode off.
+ *
+ * The caller must check that config isn't NULL.
+ */
+static tmc2209_status_t tmc2209_setup_gconf(const tmc2209_handle_t *handle,
+                                            const tmc2209_config_t *config)
+{
+    uint32_t gconf = 0U;
+
+    /* Fixed: the same for every application */
+
+    /* The PDN_UART pin carries the UART, so turn off its power-down job */
+    gconf |= TMC2209_GCONF_PDN_DISABLE_Msk;
+
+    /* MS1 and MS2 set the node address, so take microstepping from MRES */
+    gconf |= TMC2209_GCONF_MSTEP_REG_SELECT_Msk;
+
+    /* On after a chip reset; starting from 0 would turn it off */
+    gconf |= TMC2209_GCONF_MULTISTEP_FILT_Msk;
+
+    /* Chosen by the application */
+
+    if (config->scale_current_by_vref)
+    {
+        gconf |= TMC2209_GCONF_I_SCALE_ANALOG_Msk;
+    }
+
+    if (config->reverse_direction)
+    {
+        gconf |= TMC2209_GCONF_SHAFT_Msk;
+    }
+
+    return tmc2209_write_reg(handle, TMC2209_REG_GCONF, gconf);
+}
+
+/*
+ * Builds the NODECONF value. Corresponds to the time it takes for TMC2209 to
+ * respond to a message. Don't use 8 bit times in multi-node setups.
+ * 
+ * The caller must check that config isn't NULL.
+*/
+static tmc2209_status_t tmc2209_setup_nodeconf(const tmc2209_handle_t *handle,
+                                               const tmc2209_config_t *config)
+{
+    uint32_t delay = (uint32_t)config->reply_delay;
+
+    /* 0 is also what a forgotten field holds */
+    if ((delay < TMC2209_SENDDELAY_MIN) || (delay > TMC2209_SENDDELAY_MAX))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    return tmc2209_write_reg(handle, TMC2209_REG_NODECONF,
+                             delay << TMC2209_NODECONF_SENDDELAY_Pos);
+}
+
+/*
+ * Builds the IHOLD_IRUN value. Controls the motor current while it is
+ * standstill or while its running.
+ * 
+ * Also controls the ramp down delay from running to standstill (IHOLD_DELAY).
+ * A value of 0 will result in instant power down while values 1..15 result in
+ * a smoother transition.
+ * 
+ * The caller must check that config isn't NULL.
+ */
+static tmc2209_status_t tmc2209_setup_ihold_irun(const tmc2209_handle_t *handle,
+                                                 const tmc2209_config_t *config)
+{
+    uint32_t ihold_irun = 0U;
+
+    if (((config->standstill_current) > TMC2209_IHOLD_IRUN_MAX) ||
+        ((config->run_current) > TMC2209_IHOLD_IRUN_MAX) ||
+        ((config->run_to_standstill_delay) > TMC2209_IHOLD_DELAY_MAX))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    ihold_irun |= ((uint32_t)(config->standstill_current)) << TMC2209_IHOLD_IRUN_IHOLD_Pos;
+    ihold_irun |= ((uint32_t)(config->run_current)) << TMC2209_IHOLD_IRUN_IRUN_Pos;
+    ihold_irun |= ((uint32_t)(config->run_to_standstill_delay)) << TMC2209_IHOLD_IRUN_IHOLD_DELAY_Pos;
+
+    return tmc2209_write_reg(handle, TMC2209_REG_IHOLD_IRUN, ihold_irun);
+}
+
+/*
+ * Builds the CHOPCONF value. Sets the microstep resolution and controls how the 
+ * driver controls the current in the motor coils.
+ * 
+ * The caller must check that config isn't NULL.
+*/
+static tmc2209_status_t tmc2209_setup_chopconf(const tmc2209_handle_t *handle,
+                                               const tmc2209_config_t *config)
+{
+    uint32_t chopconf = 0U;
+
+    if (config->microstep_res > TMC2209_CHOPCONF_MRES_MAX)
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    /* Fixed same for every application */
+
+    /* Extrapolates MRES for the smoothest motor operation */
+    chopconf |= TMC2209_CHOPCONF_INTPOL_Msk;
+
+    /* TOFF enables the driver and controls decay phase */
+    chopconf |= TMC2209_CHOPCONF_TOFF_DEFAULT << TMC2209_CHOPCONF_TOFF_Pos;
+
+    /* Only used by SpreadCycle, which is off. Keep the reset value. */
+    chopconf |= TMC2209_CHOPCONF_HSTRT_DEFAULT << TMC2209_CHOPCONF_HSTRT_Pos;
+
+    chopconf |= (config->microstep_res) << TMC2209_CHOPCONF_MRES_Pos;
+
+    if (config->low_current_range)
+    {
+        chopconf |= TMC2209_CHOPCONF_VSENSE_Msk;
+    }
+
+    return tmc2209_write_reg(handle, TMC2209_REG_CHOPCONF, chopconf);
+}
 
 tmc2209_status_t tmc2209_init(tmc2209_handle_t *handle, const tmc2209_bus_t *bus, uint8_t node_address)
 {
@@ -113,6 +248,49 @@ tmc2209_status_t tmc2209_init(tmc2209_handle_t *handle, const tmc2209_bus_t *bus
 
     return TMC2209_OK;
 }
+
+tmc2209_status_t tmc2209_setup(tmc2209_handle_t *handle, const tmc2209_config_t *config)
+{
+    tmc2209_status_t status;
+
+    /* Check handle */
+    if ((handle == NULL) || (config == NULL))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    /* First, so every later read uses the safe reply delay */
+    status = tmc2209_setup_nodeconf(handle, config);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    status = tmc2209_setup_gconf(handle, config);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    status = tmc2209_setup_ihold_irun(handle, config);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    status = tmc2209_setup_chopconf(handle, config);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    return TMC2209_OK;
+}
+
 
 tmc2209_status_t tmc2209_read_reg(const tmc2209_handle_t *handle, uint8_t reg_addr, uint32_t *data)
 {
