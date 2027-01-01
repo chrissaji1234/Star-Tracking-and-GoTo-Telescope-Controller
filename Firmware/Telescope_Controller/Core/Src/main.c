@@ -55,6 +55,25 @@ DMA_HandleTypeDef hdma_usart3_tx;
 
 /* USER CODE BEGIN PV */
 
+const tmc2209_bus_t *ra_dec_motor_bus;
+
+tmc2209_handle_t ra_motor_handle;
+tmc2209_ioin_t ra_ioin;
+tmc2209_gstat_t ra_gstat;
+tmc2209_drv_status_t ra_drv_status;
+const tmc2209_config_t ra_motor_config = 
+{
+  .scale_current_by_vref = false,
+  .reverse_direction = false,
+  .reply_delay = TMC2209_REPLY_DELAY_24_BITS,
+  .standstill_current = 10U,
+  .run_current = 19U,
+  .run_to_standstill_delay = 4U,
+  .microstep_res = TMC2209_MRES_STEP_16,
+  .low_current_range = true
+};
+
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -121,6 +140,22 @@ int main(void)
   MX_UART5_Init();
   MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
+
+  tmc2209_status_t bus_init_status = bsp_tmc2209_port_init();
+
+  ra_dec_motor_bus = bsp_tmc2209_port_get_bus();
+
+  tmc2209_status_t ra_init_status = tmc2209_init(&ra_motor_handle, ra_dec_motor_bus, 0U);
+
+  tmc2209_status_t ra_setup_status = tmc2209_setup(&ra_motor_handle, &ra_motor_config, &ra_ioin);
+
+  tmc2209_status_t ra_gstat_status = tmc2209_read_gstat(&ra_motor_handle, &ra_gstat);
+
+  ra_gstat_status = tmc2209_clear_gstat(&ra_motor_handle, &ra_gstat);
+
+  ra_gstat_status = tmc2209_read_gstat(&ra_motor_handle, &ra_gstat);
+
+  tmc2209_status_t ra_drv_status_status = tmc2209_read_drv_status(&ra_motor_handle, &ra_drv_status);
 
   /* USER CODE END 2 */
 

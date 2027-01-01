@@ -35,7 +35,8 @@ typedef enum
     TMC2209_ERR_BUS,        /**< UART error such as overrun or framing */
     TMC2209_ERR_CHECKSUM,   /**< A reply's CRC is wrong */
     TMC2209_ERR_REPLY,      /**< Reply has wrong sync, address or register */
-    TMC2209_ERR_WRITE       /**< Write not accepted (IFCNT didn't go up) */
+    TMC2209_ERR_WRITE,      /**< Write not accepted (IFCNT didn't go up) */
+    TMC2209_ERR_CHIP_VER    /**< Unknown or wrong chip version */
 } tmc2209_status_t;
 
 /** Reply delay for read access */
@@ -145,6 +146,74 @@ typedef struct
 } tmc2209_config_t;
 
 /**
+ * @brief Holds the values of register IOIN
+ *
+ * Contains the state and version number of the driver.
+ * True means the pin is high and ENN high means the motor is off.
+ */
+typedef struct
+{
+    bool enn;
+    bool ms1;
+    bool ms2;
+    bool diag;
+    bool pdn_uart;
+    bool step;
+    bool spread_en;
+    bool dir;
+    uint8_t version;
+} tmc2209_ioin_t;
+
+/**
+ * @brief Holds the values of register GSTAT
+ *
+ * Holds information if the chip has reset or hit a fault
+ * True means the value is high
+ */
+typedef struct
+{
+    bool reset;         /**< Indicates that the IC has been reset since the last read
+                             access to GSTAT */
+    bool drv_err;       /**< Indicates that the driver has been shut down due to
+                             overtemperature or short circuit detection since the
+                             last read access. The flag can only be cleared when
+                             all error conditions are cleared. */
+    bool uv_cp;         /**< Indicates an undervoltage on the charge pump.
+                             the driver is disabled in this case. The flag is
+                             not latched and does not need to be cleared. */
+} tmc2209_gstat_t;
+
+/**
+ * @brief Holds the values of register DRV_STATUS
+ * 
+ * Holds information about specific fault statuses of driver
+ * True means the value is high
+ */
+typedef struct
+{
+    bool stst;          /**< Standstill indicator */
+    bool stealth;       /**< StealthChop indicator */
+    uint8_t cs_actual;  /**< Current setting in use right now, not amps.
+                             0...31: 1/32 to 32/32 of the maximum, the same
+                             scale as run_current and standstill_current */
+    bool t157;          /**< Temperature greater than 157 degrees Celsius */
+    bool t150;          /**< Temperature greater than 150 degrees Celsius */
+    bool t143;          /**< Temperature greater than 143 degrees Celsius */
+    bool t120;          /**< Temperature greater than 120 degrees Celsius */
+    bool olb;           /**< Open load indicator phase B. Only trust it during
+                             slow motion: it can be wrong at standstill and in
+                             fast motion */
+    bool ola;           /**< Open load indicator phase A. Same limits as olb */
+    bool s2vsb;         /**< Low side short indicator phase B */
+    bool s2vsa;         /**< Low side short indicator phase A */
+    bool s2gb;          /**< Short to ground indicator phase B */
+    bool s2ga;          /**< Short to ground indicator phase A */
+    bool ot;            /**< Overtemperature flag */
+    bool otpw;          /**< Overtemperature pre-warning flag */
+} tmc2209_drv_status_t;
+
+
+/**
  * @brief  Set up a driver handle.
  *
  * Checks and stores the arguments. Sends nothing to the chip.
@@ -169,6 +238,7 @@ tmc2209_status_t tmc2209_init(tmc2209_handle_t *handle, const tmc2209_bus_t *bus
  * 
  * @param[in]  handle   Handle set up by tmc2209_init().
  * @param[in]  config   Configuration settings
+ * @param[out] ioin     State of all input pins and version number of driver
  * 
  * @retval TMC2209_OK            The configuration was successfully set
  * @retval TMC2209_ERR_PARAM     A pointer is NULL, or a setting is out of range.
@@ -180,8 +250,9 @@ tmc2209_status_t tmc2209_init(tmc2209_handle_t *handle, const tmc2209_bus_t *bus
  *                               register.
  * @retval TMC2209_ERR_WRITE     IFCNT didn't go up by one, so the chip didn't
  *                               accept the write.
+ * @retval TMC2209_ERR_CHIP_VER  Unknown or wrong chip version
  */
-tmc2209_status_t tmc2209_setup(tmc2209_handle_t *handle, const tmc2209_config_t *config);
+tmc2209_status_t tmc2209_setup(tmc2209_handle_t *handle, const tmc2209_config_t *config, tmc2209_ioin_t *ioin);
 
 /**
  * @brief  Read one register.
@@ -226,6 +297,83 @@ tmc2209_status_t tmc2209_read_reg(const tmc2209_handle_t *handle, uint8_t reg_ad
  *                               accept the write.
  */
 tmc2209_status_t tmc2209_write_reg(const tmc2209_handle_t *handle, uint8_t reg_addr, uint32_t data);
+
+/**
+ * @brief  Reads the values of the IOIN register
+ *
+ * @param[in]  handle    Handle set up by tmc2209_init().
+ * @param[out] ioin      Holds values of ioin register.
+ *
+ * @retval TMC2209_OK            The chip returned the values of IOIN
+ * @retval TMC2209_ERR_PARAM     handle or ioin is NULL
+ * @retval TMC2209_ERR_TIMEOUT   The chip didn't answer in time.
+ * @retval TMC2209_ERR_BUS       The UART reported an error.
+ * @retval TMC2209_ERR_CHECKSUM  The reply's CRC is wrong.
+ * @retval TMC2209_ERR_REPLY     The reply isn't the one expected: wrong sync,
+ *                               address or register.
+ */
+tmc2209_status_t tmc2209_read_ioin(const tmc2209_handle_t *handle, tmc2209_ioin_t *ioin);
+
+/**
+ * @brief  Reads the values of the GSTAT register
+ * 
+ * @param[in]  handle   Handle set up by tmc2209_init().
+ * @param[out] gstat    Holds values of gstat register.
+ * 
+ * @retval TMC2209_OK            The chip returned the values of GSTAT
+ * @retval TMC2209_ERR_PARAM     handle or gstat is NULL
+ * @retval TMC2209_ERR_TIMEOUT   The chip didn't answer in time.
+ * @retval TMC2209_ERR_BUS       The UART reported an error.
+ * @retval TMC2209_ERR_CHECKSUM  The reply's CRC is wrong.
+ * @retval TMC2209_ERR_REPLY     The reply isn't the one expected: wrong sync,
+ *                               address or register.
+ */
+tmc2209_status_t tmc2209_read_gstat(const tmc2209_handle_t *handle, tmc2209_gstat_t *gstat);
+
+/**
+ * @brief  Clear flags in the GSTAT register
+ *
+ * Clears every flag that is true in gstat and leaves the others alone. To clear
+ * what you just read, pass in the struct from tmc2209_read_gstat() without
+ * changing it.
+ *
+ * The drv_err flag can only be cleared when all error conditions have been
+ * cleared.
+ *
+ * The uv_cp flag is not latched and thus doesn't need to be cleared, so this
+ * function ignores it.
+ *
+ * @param[in] handle    Handle set up by tmc2209_init().
+ * @param[in] gstat     Flags to clear: true clears a flag, false leaves it.
+ * 
+ * @retval TMC2209_OK            The chip accepted the write.
+ * @retval TMC2209_ERR_PARAM     handle or gstat is NULL.
+ * @retval TMC2209_ERR_TIMEOUT   The chip didn't answer an IFCNT read, or the
+ *                               frame's echo didn't arrive in time.
+ * @retval TMC2209_ERR_BUS       The UART reported an error.
+ * @retval TMC2209_ERR_CHECKSUM  An IFCNT reply's CRC is wrong.
+ * @retval TMC2209_ERR_REPLY     An IFCNT reply has the wrong sync, address or
+ *                               register.
+ * @retval TMC2209_ERR_WRITE     IFCNT didn't go up by one, so the chip didn't
+ *                               accept the write.
+ */
+tmc2209_status_t tmc2209_clear_gstat(const tmc2209_handle_t *handle, const tmc2209_gstat_t *gstat);
+
+/**
+ * @brief  Reads the values of the DRV_STATUS register
+ *
+ * @param[in]  handle       Handle set up by tmc2209_init().
+ * @param[out] drv_status   Holds values of DRV_STATUS register.
+ *
+ * @retval TMC2209_OK            The chip returned the values of DRV_STATUS
+ * @retval TMC2209_ERR_PARAM     handle or drv_status is NULL
+ * @retval TMC2209_ERR_TIMEOUT   The chip didn't answer in time.
+ * @retval TMC2209_ERR_BUS       The UART reported an error.
+ * @retval TMC2209_ERR_CHECKSUM  The reply's CRC is wrong.
+ * @retval TMC2209_ERR_REPLY     The reply isn't the one expected: wrong sync,
+ *                               address or register.
+ */
+tmc2209_status_t tmc2209_read_drv_status(const tmc2209_handle_t *handle, tmc2209_drv_status_t *drv_status);
 
 #endif /* TMC2209_H */
 

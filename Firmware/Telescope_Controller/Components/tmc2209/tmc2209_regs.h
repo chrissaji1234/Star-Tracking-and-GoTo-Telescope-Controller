@@ -145,6 +145,7 @@
 #define TMC2209_IOIN_DIR_Msk                (0x1UL << TMC2209_IOIN_DIR_Pos)
 #define TMC2209_IOIN_VERSION_Pos            (24U)
 #define TMC2209_IOIN_VERSION_Msk            (0xFFUL << TMC2209_IOIN_VERSION_Pos)
+#define TMC2209_IOIN_VERSION_Num            (0x21U)
 
 /* --- FACTORY_CONF (0x07) --- */
 /* Fields not defined */

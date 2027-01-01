@@ -276,7 +276,15 @@ static tmc2209_status_t fake_write(void *ctx, const uint8_t *frame,
     }
 
     reg = (uint8_t)(frame[2] & 0x7FU);
-    chip->regs[reg] = get_be32(&frame[3]);
+    if (reg == TMC2209_REG_GSTAT)
+    {
+        /* R+WC: writing a 1 clears that flag, writing a 0 does nothing */
+        chip->regs[reg] &= ~get_be32(&frame[3]);
+    }
+    else
+    {
+        chip->regs[reg] = get_be32(&frame[3]);
+    }
     chip->regs[TMC2209_REG_IFCNT] =
         (chip->regs[TMC2209_REG_IFCNT] + 1U) & 0xFFU;
 
@@ -305,6 +313,7 @@ static const char *status_name(tmc2209_status_t status)
         case TMC2209_ERR_CHECKSUM:  return "TMC2209_ERR_CHECKSUM";
         case TMC2209_ERR_REPLY:     return "TMC2209_ERR_REPLY";
         case TMC2209_ERR_WRITE:     return "TMC2209_ERR_WRITE";
+        case TMC2209_ERR_CHIP_VER:  return "TMC2209_ERR_CHIP_VER";
         default:                    return "unknown status";
     }
 }
@@ -699,13 +708,14 @@ static void test_setup_writes_every_register(void)
 {
     tmc2209_handle_t handle = setup(0U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
 
     s_chip.regs[TMC2209_REG_NODECONF]   = 0xFFFFFFFFUL;
     s_chip.regs[TMC2209_REG_GCONF]      = 0xFFFFFFFFUL;
     s_chip.regs[TMC2209_REG_IHOLD_IRUN] = 0xFFFFFFFFUL;
     s_chip.regs[TMC2209_REG_CHOPCONF]   = 0xFFFFFFFFUL;
 
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
 
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_NODECONF], 0x00000300UL);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GCONF], 0x000001C0UL);
@@ -714,28 +724,80 @@ static void test_setup_writes_every_register(void)
     CHECK_EQ_U32(s_chip.write_count, SETUP_WRITE_COUNT);
 }
 
-/* With two chips on the bus, every read needs the longer reply delay. */
+/* With two chips on the bus, later reads need the longer reply delay. */
 static void test_setup_writes_nodeconf_first(void)
 {
     tmc2209_handle_t handle = setup(1U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
 
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.written_regs[0], TMC2209_REG_NODECONF);
+}
+
+static void test_setup_hands_back_ioin(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
+
+    s_chip.regs[TMC2209_REG_IOIN] = 0x21000041UL;
+    memset(&ioin, 0, sizeof(ioin));
+
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
+    CHECK(ioin.enn);
+    CHECK(ioin.pdn_uart);
+    CHECK_EQ_U32(ioin.version, 0x21U);
+}
+
+/* A chip this driver wasn't written for must not be written to at all. */
+static void test_setup_rejects_other_chip_versions(void)
+{
+    static const uint8_t k_versions[] = { 0x00U, 0x20U, 0x22U, 0xFFU };
+    size_t i;
+
+    for (i = 0U; i < sizeof(k_versions); i++)
+    {
+        tmc2209_handle_t handle = setup(0U);
+        tmc2209_config_t config = valid_config();
+        tmc2209_ioin_t ioin;
+
+        s_chip.regs[TMC2209_REG_IOIN] = (uint32_t)k_versions[i] << 24;
+        memset(&ioin, 0, sizeof(ioin));
+
+        CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin),
+                     TMC2209_ERR_CHIP_VER);
+        CHECK_EQ_U32(ioin.version, k_versions[i]);  /* The caller can see it */
+        CHECK_EQ_U32(s_chip.write_count, 0U);
+    }
+}
+
+/* No answer is a different problem from a wrong version. */
+static void test_setup_stops_if_ioin_read_fails(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
+
+    s_chip.read_fault = FAULT_TIMEOUT;
+    s_chip.read_fault_at = 1U;
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_TIMEOUT);
+    CHECK_EQ_U32(s_chip.write_count, 0U);
 }
 
 static void test_setup_gconf_choices(void)
 {
     tmc2209_handle_t handle = setup(0U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
 
     config.scale_current_by_vref = true;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GCONF], 0x000001C1UL);
 
     config = valid_config();
     config.reverse_direction = true;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GCONF], 0x000001C8UL);
 }
 
@@ -743,17 +805,18 @@ static void test_setup_current_limits(void)
 {
     tmc2209_handle_t handle = setup(0U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
 
     config.standstill_current = 31U;
     config.run_current = 31U;
     config.run_to_standstill_delay = 15U;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_IHOLD_IRUN], 0x000F1F1FUL);
 
     config.standstill_current = 0U;
     config.run_current = 0U;
     config.run_to_standstill_delay = 0U;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_IHOLD_IRUN], 0UL);
 }
 
@@ -778,12 +841,13 @@ static void test_setup_microstep_names_match_chip(void)
     };
     tmc2209_handle_t handle = setup(0U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
     size_t i;
 
     for (i = 0U; i < (sizeof(k_cases) / sizeof(k_cases[0])); i++)
     {
         config.microstep_res = k_cases[i].step;
-        CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+        CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
         CHECK_EQ_U32((s_chip.regs[TMC2209_REG_CHOPCONF] >> 24) & 0x0FU,
                      k_cases[i].mres);
     }
@@ -793,14 +857,15 @@ static void test_setup_chopconf_choices(void)
 {
     tmc2209_handle_t handle = setup(0U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
 
     /* 256 microsteps and the high range are what the chip resets to */
     config.microstep_res = TMC2209_MRES_STEP_256;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_CHOPCONF], 0x10000053UL);
 
     config.low_current_range = true;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_OK);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_OK);
     CHECK_EQ_U32(s_chip.regs[TMC2209_REG_CHOPCONF], 0x10020053UL);
 }
 
@@ -813,16 +878,18 @@ static void test_setup_stops_at_the_first_failure(void)
     {
         tmc2209_handle_t handle = setup(0U);
         tmc2209_config_t config = valid_config();
+        tmc2209_ioin_t ioin;
 
         s_chip.write_fault = FAULT_LOST;
         s_chip.write_fault_at = n;
-        CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_WRITE);
+        CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_WRITE);
         CHECK_EQ_U32(s_chip.write_count, n);
 
         handle = setup(0U);
         s_chip.write_fault = FAULT_TIMEOUT;
         s_chip.write_fault_at = n;
-        CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_TIMEOUT);
+        CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin),
+                     TMC2209_ERR_TIMEOUT);
         CHECK_EQ_U32(s_chip.write_count, n);
     }
 }
@@ -831,34 +898,394 @@ static void test_setup_rejects_bad_settings(void)
 {
     tmc2209_handle_t handle = setup(0U);
     tmc2209_config_t config = valid_config();
+    tmc2209_ioin_t ioin;
 
-    CHECK_STATUS(tmc2209_setup(NULL, &config), TMC2209_ERR_PARAM);
-    CHECK_STATUS(tmc2209_setup(&handle, NULL), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(NULL, &config, &ioin), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, NULL, &ioin), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, NULL), TMC2209_ERR_PARAM);
+    CHECK_EQ_U32(s_chip.read_count, 0U);    /* Nothing reached the bus */
     CHECK_EQ_U32(s_chip.write_count, 0U);
 
     /* 0 is a forgotten field; 0 and 1 are too short for two chips */
     config.reply_delay = (tmc2209_reply_delay_t)0;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
     config.reply_delay = (tmc2209_reply_delay_t)1;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
     config.reply_delay = (tmc2209_reply_delay_t)16;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
 
     config = valid_config();
     config.standstill_current = 32U;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
 
     config = valid_config();
     config.run_current = 32U;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
 
     config = valid_config();
     config.run_to_standstill_delay = 16U;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
 
     config = valid_config();
     config.microstep_res = (tmc2209_mres_step_t)9;
-    CHECK_STATUS(tmc2209_setup(&handle, &config), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_setup(&handle, &config, &ioin), TMC2209_ERR_PARAM);
+}
+
+/* ------------------------------------------------------------------------- */
+/* tmc2209_read_ioin                                                         */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Put the pin fields back at their bit positions. The positions are typed in
+ * from datasheet section 5.1, not taken from the driver's masks, so a wrong
+ * mask shows up too.
+ */
+static uint32_t ioin_pin_bits(const tmc2209_ioin_t *ioin)
+{
+    return ((uint32_t)ioin->enn       << 0) | ((uint32_t)ioin->ms1  << 2) |
+           ((uint32_t)ioin->ms2       << 3) | ((uint32_t)ioin->diag << 4) |
+           ((uint32_t)ioin->pdn_uart  << 6) | ((uint32_t)ioin->step << 7) |
+           ((uint32_t)ioin->spread_en << 8) | ((uint32_t)ioin->dir  << 9);
+}
+
+static void test_read_ioin_real_chip_value(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_ioin_t ioin;
+
+    /* Read from the real module: motor off, UART line idle, node 0 */
+    s_chip.regs[TMC2209_REG_IOIN] = 0x21000041UL;
+    memset(&ioin, 0, sizeof(ioin));
+
+    CHECK_STATUS(tmc2209_read_ioin(&handle, &ioin), TMC2209_OK);
+    CHECK(ioin.enn);
+    CHECK(ioin.pdn_uart);
+    CHECK_EQ_U32(ioin_pin_bits(&ioin), 0x41U);
+    CHECK_EQ_U32(ioin.version, 0x21U);
+    CHECK_EQ_U32(s_chip.read_count, 1U);
+    CHECK_EQ_U32(s_chip.write_count, 0U);
+}
+
+static void test_read_ioin_each_bit_sets_only_its_field(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_ioin_t ioin;
+    uint32_t bit;
+
+    for (bit = 0U; bit < 32U; bit++)
+    {
+        uint32_t raw = 1UL << bit;
+
+        s_chip.regs[TMC2209_REG_IOIN] = raw;
+        memset(&ioin, 0, sizeof(ioin));
+
+        CHECK_STATUS(tmc2209_read_ioin(&handle, &ioin), TMC2209_OK);
+        /* Pins are bits 0, 2, 3, 4, 6, 7, 8 and 9; the rest are unused */
+        CHECK_EQ_U32(ioin_pin_bits(&ioin), raw & 0x3DDU);
+        CHECK_EQ_U32(ioin.version, raw >> 24);
+    }
+}
+
+static void test_read_ioin_clears_old_values(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_ioin_t ioin = { true, true, true, true, true, true, true, true,
+                            0xFFU };
+
+    s_chip.regs[TMC2209_REG_IOIN] = 0U;
+
+    CHECK_STATUS(tmc2209_read_ioin(&handle, &ioin), TMC2209_OK);
+    CHECK_EQ_U32(ioin_pin_bits(&ioin), 0U);
+    CHECK_EQ_U32(ioin.version, 0U);
+}
+
+static void test_read_ioin_errors_leave_struct_alone(void)
+{
+    static const struct
+    {
+        fake_fault_t fault;
+        tmc2209_status_t expected;
+    } k_cases[] =
+    {
+        { FAULT_TIMEOUT,   TMC2209_ERR_TIMEOUT },
+        { FAULT_BUS_ERROR, TMC2209_ERR_BUS },
+        { FAULT_BAD_CRC,   TMC2209_ERR_CHECKSUM },
+        { FAULT_WRONG_REG, TMC2209_ERR_REPLY }
+    };
+    size_t i;
+
+    for (i = 0U; i < (sizeof(k_cases) / sizeof(k_cases[0])); i++)
+    {
+        tmc2209_handle_t handle = setup(0U);
+        tmc2209_ioin_t ioin = { false, true, false, true, false, true, false,
+                                true, 0xA5U };
+
+        s_chip.read_fault = k_cases[i].fault;
+        s_chip.read_fault_at = 1U;
+
+        CHECK_STATUS(tmc2209_read_ioin(&handle, &ioin), k_cases[i].expected);
+        CHECK_EQ_U32(ioin_pin_bits(&ioin), 0x294U);
+        CHECK_EQ_U32(ioin.version, 0xA5U);
+    }
+}
+
+static void test_read_ioin_rejects_null(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_ioin_t ioin;
+
+    CHECK_STATUS(tmc2209_read_ioin(NULL, &ioin), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_read_ioin(&handle, NULL), TMC2209_ERR_PARAM);
+    CHECK_EQ_U32(s_chip.read_count, 0U);
+}
+
+/* ------------------------------------------------------------------------- */
+/* tmc2209_read_gstat, tmc2209_clear_gstat                                   */
+/* ------------------------------------------------------------------------- */
+
+/* Flag positions typed in from datasheet section 5.1 */
+#define GSTAT_BIT_RESET     0x01U
+#define GSTAT_BIT_DRV_ERR   0x02U
+#define GSTAT_BIT_UV_CP     0x04U
+
+static void test_read_gstat_each_bit_sets_only_its_field(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_gstat_t gstat;
+    uint32_t bit;
+
+    for (bit = 0U; bit < 32U; bit++)
+    {
+        uint32_t raw = 1UL << bit;
+
+        s_chip.regs[TMC2209_REG_GSTAT] = raw;
+        memset(&gstat, 0, sizeof(gstat));
+
+        CHECK_STATUS(tmc2209_read_gstat(&handle, &gstat), TMC2209_OK);
+        CHECK(gstat.reset   == (raw == GSTAT_BIT_RESET));
+        CHECK(gstat.drv_err == (raw == GSTAT_BIT_DRV_ERR));
+        CHECK(gstat.uv_cp   == (raw == GSTAT_BIT_UV_CP));
+    }
+    CHECK_EQ_U32(s_chip.write_count, 0U);   /* Reading clears nothing */
+}
+
+static void test_read_gstat_errors_leave_struct_alone(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_gstat_t gstat = { true, false, true };
+
+    s_chip.regs[TMC2209_REG_GSTAT] = GSTAT_BIT_DRV_ERR;
+
+    s_chip.read_fault = FAULT_TIMEOUT;
+    s_chip.read_fault_at = 1U;
+    CHECK_STATUS(tmc2209_read_gstat(&handle, &gstat), TMC2209_ERR_TIMEOUT);
+
+    s_chip.read_fault = FAULT_BAD_CRC;
+    s_chip.read_fault_at = 2U;
+    CHECK_STATUS(tmc2209_read_gstat(&handle, &gstat), TMC2209_ERR_CHECKSUM);
+
+    CHECK(gstat.reset);
+    CHECK(!gstat.drv_err);
+    CHECK(gstat.uv_cp);
+}
+
+/* True clears a flag, false leaves it alone. uv_cp is never sent. */
+static void test_clear_gstat_clears_only_chosen_flags(void)
+{
+    uint32_t choice;
+
+    for (choice = 0U; choice < 8U; choice++)
+    {
+        tmc2209_handle_t handle = setup(0U);
+        tmc2209_gstat_t gstat;
+        uint32_t sent = choice & (GSTAT_BIT_RESET | GSTAT_BIT_DRV_ERR);
+
+        gstat.reset   = (choice & GSTAT_BIT_RESET) != 0U;
+        gstat.drv_err = (choice & GSTAT_BIT_DRV_ERR) != 0U;
+        gstat.uv_cp   = (choice & GSTAT_BIT_UV_CP) != 0U;
+        s_chip.regs[TMC2209_REG_GSTAT] = 0x07U;
+
+        CHECK_STATUS(tmc2209_clear_gstat(&handle, &gstat), TMC2209_OK);
+        CHECK_EQ_U32(s_chip.write_count, 1U);
+        CHECK_EQ_U32(s_chip.written_regs[0], TMC2209_REG_GSTAT);
+        CHECK_EQ_U32(get_be32(&s_chip.last_frame[3]), sent);
+        CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GSTAT], 0x07U & ~sent);
+    }
+}
+
+/* Writing back what was read must not hide a fault that came in between. */
+static void test_clear_gstat_keeps_a_newer_flag(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_gstat_t gstat;
+
+    s_chip.regs[TMC2209_REG_GSTAT] = GSTAT_BIT_RESET;
+    CHECK_STATUS(tmc2209_read_gstat(&handle, &gstat), TMC2209_OK);
+
+    s_chip.regs[TMC2209_REG_GSTAT] |= GSTAT_BIT_DRV_ERR;
+    CHECK_STATUS(tmc2209_clear_gstat(&handle, &gstat), TMC2209_OK);
+
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GSTAT], GSTAT_BIT_DRV_ERR);
+}
+
+static void test_clear_gstat_reports_lost_write(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_gstat_t gstat = { true, true, false };
+
+    s_chip.regs[TMC2209_REG_GSTAT] = GSTAT_BIT_RESET;
+    s_chip.write_fault = FAULT_LOST;
+    s_chip.write_fault_at = 1U;
+
+    CHECK_STATUS(tmc2209_clear_gstat(&handle, &gstat), TMC2209_ERR_WRITE);
+    CHECK_EQ_U32(s_chip.regs[TMC2209_REG_GSTAT], GSTAT_BIT_RESET);
+}
+
+static void test_gstat_rejects_null(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_gstat_t gstat = { true, true, false };
+
+    CHECK_STATUS(tmc2209_read_gstat(NULL, &gstat), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_read_gstat(&handle, NULL), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_clear_gstat(NULL, &gstat), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_clear_gstat(&handle, NULL), TMC2209_ERR_PARAM);
+    CHECK_EQ_U32(s_chip.read_count, 0U);
+    CHECK_EQ_U32(s_chip.write_count, 0U);
+}
+
+/* ------------------------------------------------------------------------- */
+/* tmc2209_read_drv_status                                                   */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Put the flags back at their bit positions. As for IOIN, the positions are
+ * typed in from the datasheet (section 5.5.3), not taken from the driver.
+ */
+static uint32_t drv_status_flag_bits(const tmc2209_drv_status_t *drv)
+{
+    return ((uint32_t)drv->otpw  << 0)  | ((uint32_t)drv->ot      << 1)  |
+           ((uint32_t)drv->s2ga  << 2)  | ((uint32_t)drv->s2gb    << 3)  |
+           ((uint32_t)drv->s2vsa << 4)  | ((uint32_t)drv->s2vsb   << 5)  |
+           ((uint32_t)drv->ola   << 6)  | ((uint32_t)drv->olb     << 7)  |
+           ((uint32_t)drv->t120  << 8)  | ((uint32_t)drv->t143    << 9)  |
+           ((uint32_t)drv->t150  << 10) | ((uint32_t)drv->t157    << 11) |
+           ((uint32_t)drv->stealth << 30) | ((uint32_t)drv->stst  << 31);
+}
+
+static void test_read_drv_status_real_chip_value(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_drv_status_t drv;
+
+    /* Read from the real module: standstill, StealthChop, current scale 15 */
+    s_chip.regs[TMC2209_REG_DRV_STATUS] = 0xC00F0000UL;
+    memset(&drv, 0, sizeof(drv));
+
+    CHECK_STATUS(tmc2209_read_drv_status(&handle, &drv), TMC2209_OK);
+    CHECK(drv.stst);
+    CHECK(drv.stealth);
+    CHECK_EQ_U32(drv.cs_actual, 15U);
+    CHECK_EQ_U32(drv_status_flag_bits(&drv), 0xC0000000UL);
+    CHECK_EQ_U32(s_chip.read_count, 1U);
+    CHECK_EQ_U32(s_chip.write_count, 0U);
+}
+
+static void test_read_drv_status_each_bit_sets_only_its_field(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_drv_status_t drv;
+    uint32_t bit;
+
+    for (bit = 0U; bit < 32U; bit++)
+    {
+        uint32_t raw = 1UL << bit;
+
+        s_chip.regs[TMC2209_REG_DRV_STATUS] = raw;
+        memset(&drv, 0, sizeof(drv));
+
+        CHECK_STATUS(tmc2209_read_drv_status(&handle, &drv), TMC2209_OK);
+        /* Flags are bits 0 to 11, 30 and 31; cs_actual is bits 16 to 20 */
+        CHECK_EQ_U32(drv_status_flag_bits(&drv), raw & 0xC0000FFFUL);
+        CHECK_EQ_U32(drv.cs_actual, (raw >> 16) & 0x1FU);
+    }
+}
+
+/* The reserved bits around cs_actual must not leak into it. */
+static void test_read_drv_status_every_current_scale(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_drv_status_t drv;
+    uint32_t scale;
+
+    for (scale = 0U; scale < 32U; scale++)
+    {
+        s_chip.regs[TMC2209_REG_DRV_STATUS] = 0xFFE0FFFFUL | (scale << 16);
+
+        CHECK_STATUS(tmc2209_read_drv_status(&handle, &drv), TMC2209_OK);
+        CHECK_EQ_U32(drv.cs_actual, scale);
+    }
+}
+
+static void test_read_drv_status_clears_old_values(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_drv_status_t drv;
+
+    s_chip.regs[TMC2209_REG_DRV_STATUS] = 0xFFFFFFFFUL;
+    CHECK_STATUS(tmc2209_read_drv_status(&handle, &drv), TMC2209_OK);
+    CHECK_EQ_U32(drv_status_flag_bits(&drv), 0xC0000FFFUL);
+    CHECK_EQ_U32(drv.cs_actual, 31U);
+
+    s_chip.regs[TMC2209_REG_DRV_STATUS] = 0U;
+    CHECK_STATUS(tmc2209_read_drv_status(&handle, &drv), TMC2209_OK);
+    CHECK_EQ_U32(drv_status_flag_bits(&drv), 0U);
+    CHECK_EQ_U32(drv.cs_actual, 0U);
+}
+
+static void test_read_drv_status_errors_leave_struct_alone(void)
+{
+    static const struct
+    {
+        fake_fault_t fault;
+        tmc2209_status_t expected;
+    } k_cases[] =
+    {
+        { FAULT_TIMEOUT,   TMC2209_ERR_TIMEOUT },
+        { FAULT_BUS_ERROR, TMC2209_ERR_BUS },
+        { FAULT_BAD_CRC,   TMC2209_ERR_CHECKSUM },
+        { FAULT_WRONG_REG, TMC2209_ERR_REPLY }
+    };
+    size_t i;
+
+    for (i = 0U; i < (sizeof(k_cases) / sizeof(k_cases[0])); i++)
+    {
+        tmc2209_handle_t handle = setup(0U);
+        tmc2209_drv_status_t drv;
+
+        memset(&drv, 0, sizeof(drv));
+        drv.ot = true;
+        drv.cs_actual = 21U;
+
+        s_chip.regs[TMC2209_REG_DRV_STATUS] = 0xC00F0000UL;
+        s_chip.read_fault = k_cases[i].fault;
+        s_chip.read_fault_at = 1U;
+
+        CHECK_STATUS(tmc2209_read_drv_status(&handle, &drv),
+                     k_cases[i].expected);
+        CHECK_EQ_U32(drv_status_flag_bits(&drv), 0x02U);
+        CHECK_EQ_U32(drv.cs_actual, 21U);
+    }
+}
+
+static void test_read_drv_status_rejects_null(void)
+{
+    tmc2209_handle_t handle = setup(0U);
+    tmc2209_drv_status_t drv;
+
+    CHECK_STATUS(tmc2209_read_drv_status(NULL, &drv), TMC2209_ERR_PARAM);
+    CHECK_STATUS(tmc2209_read_drv_status(&handle, NULL), TMC2209_ERR_PARAM);
+    CHECK_EQ_U32(s_chip.read_count, 0U);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -893,12 +1320,35 @@ int main(void)
 
     RUN_TEST(test_setup_writes_every_register);
     RUN_TEST(test_setup_writes_nodeconf_first);
+    RUN_TEST(test_setup_hands_back_ioin);
+    RUN_TEST(test_setup_rejects_other_chip_versions);
+    RUN_TEST(test_setup_stops_if_ioin_read_fails);
     RUN_TEST(test_setup_gconf_choices);
     RUN_TEST(test_setup_current_limits);
     RUN_TEST(test_setup_microstep_names_match_chip);
     RUN_TEST(test_setup_chopconf_choices);
     RUN_TEST(test_setup_stops_at_the_first_failure);
     RUN_TEST(test_setup_rejects_bad_settings);
+
+    RUN_TEST(test_read_ioin_real_chip_value);
+    RUN_TEST(test_read_ioin_each_bit_sets_only_its_field);
+    RUN_TEST(test_read_ioin_clears_old_values);
+    RUN_TEST(test_read_ioin_errors_leave_struct_alone);
+    RUN_TEST(test_read_ioin_rejects_null);
+
+    RUN_TEST(test_read_gstat_each_bit_sets_only_its_field);
+    RUN_TEST(test_read_gstat_errors_leave_struct_alone);
+    RUN_TEST(test_clear_gstat_clears_only_chosen_flags);
+    RUN_TEST(test_clear_gstat_keeps_a_newer_flag);
+    RUN_TEST(test_clear_gstat_reports_lost_write);
+    RUN_TEST(test_gstat_rejects_null);
+
+    RUN_TEST(test_read_drv_status_real_chip_value);
+    RUN_TEST(test_read_drv_status_each_bit_sets_only_its_field);
+    RUN_TEST(test_read_drv_status_every_current_scale);
+    RUN_TEST(test_read_drv_status_clears_old_values);
+    RUN_TEST(test_read_drv_status_errors_leave_struct_alone);
+    RUN_TEST(test_read_drv_status_rejects_null);
 
     return test_summary();
 }

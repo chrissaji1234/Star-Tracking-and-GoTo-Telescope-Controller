@@ -249,17 +249,30 @@ tmc2209_status_t tmc2209_init(tmc2209_handle_t *handle, const tmc2209_bus_t *bus
     return TMC2209_OK;
 }
 
-tmc2209_status_t tmc2209_setup(tmc2209_handle_t *handle, const tmc2209_config_t *config)
+tmc2209_status_t tmc2209_setup(tmc2209_handle_t *handle, const tmc2209_config_t *config, tmc2209_ioin_t *ioin)
 {
     tmc2209_status_t status;
 
     /* Check handle */
-    if ((handle == NULL) || (config == NULL))
+    if ((handle == NULL) || (config == NULL) || (ioin == NULL))
     {
         return TMC2209_ERR_PARAM;
     }
 
-    /* First, so every later read uses the safe reply delay */
+    status = tmc2209_read_ioin(handle, ioin);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    /* Library is written for version = 0x21 */
+    if (ioin->version != TMC2209_IOIN_VERSION_Num)
+    {
+        return TMC2209_ERR_CHIP_VER;
+    }
+
+    /* Ensure every later read uses a safe reply delay */
     status = tmc2209_setup_nodeconf(handle, config);
 
     if (status != TMC2209_OK)
@@ -378,6 +391,120 @@ tmc2209_status_t tmc2209_write_reg(const tmc2209_handle_t *handle, uint8_t reg_a
     {
         return TMC2209_ERR_WRITE;
     }
+
+    return TMC2209_OK;
+}
+
+tmc2209_status_t tmc2209_read_ioin(const tmc2209_handle_t *handle, tmc2209_ioin_t *ioin)
+{
+    tmc2209_status_t status;
+    uint32_t ioin_raw = 0U;
+
+    if ((handle == NULL) || (ioin == NULL))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    status = tmc2209_read_reg(handle, TMC2209_REG_IOIN, &ioin_raw);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    ioin->enn = (bool)(ioin_raw & TMC2209_IOIN_ENN_Msk);
+    ioin->ms1 = (bool)(ioin_raw & TMC2209_IOIN_MS1_Msk);
+    ioin->ms2 = (bool)(ioin_raw & TMC2209_IOIN_MS2_Msk);
+    ioin->diag = (bool)(ioin_raw & TMC2209_IOIN_DIAG_Msk);
+    ioin->pdn_uart = (bool)(ioin_raw & TMC2209_IOIN_PDN_UART_Msk);
+    ioin->step = (bool)(ioin_raw & TMC2209_IOIN_STEP_Msk);
+    ioin->spread_en = (bool)(ioin_raw & TMC2209_IOIN_SPREAD_EN_Msk);
+    ioin->dir = (bool)(ioin_raw & TMC2209_IOIN_DIR_Msk);
+    ioin->version = (uint8_t)(ioin_raw >> TMC2209_IOIN_VERSION_Pos);
+
+    return TMC2209_OK;
+}
+
+tmc2209_status_t tmc2209_read_gstat(const tmc2209_handle_t *handle, tmc2209_gstat_t *gstat)
+{
+    tmc2209_status_t status;
+    uint32_t gstat_raw = 0U;
+
+    if ((handle == NULL) || (gstat == NULL))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    status = tmc2209_read_reg(handle, TMC2209_REG_GSTAT, &gstat_raw);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    gstat->reset = (bool)(gstat_raw & TMC2209_GSTAT_RESET_Msk);
+    gstat->drv_err = (bool)(gstat_raw & TMC2209_GSTAT_DRV_ERR_Msk);
+    gstat->uv_cp= (bool)(gstat_raw & TMC2209_GSTAT_UV_CP_Msk);
+
+    return TMC2209_OK;
+}
+
+tmc2209_status_t tmc2209_clear_gstat(const tmc2209_handle_t *handle, const tmc2209_gstat_t *gstat)
+{
+    uint32_t gstat_raw = 0U;
+
+    if ((handle == NULL) || (gstat == NULL))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    /* uv_cp flag is not latched and doesn't need to be cleared */
+    if (gstat->reset)
+    {
+        gstat_raw |= TMC2209_GSTAT_RESET_Msk;
+    }
+
+    if (gstat->drv_err)
+    {
+        gstat_raw |= TMC2209_GSTAT_DRV_ERR_Msk;
+    }
+
+    return tmc2209_write_reg(handle, TMC2209_REG_GSTAT, gstat_raw);
+}
+
+tmc2209_status_t tmc2209_read_drv_status(const tmc2209_handle_t *handle, tmc2209_drv_status_t *drv_status)
+{
+    tmc2209_status_t status;
+    uint32_t drv_status_raw = 0U;
+
+    if ((handle == NULL) || (drv_status == NULL))
+    {
+        return TMC2209_ERR_PARAM;
+    }
+
+    status = tmc2209_read_reg(handle, TMC2209_REG_DRV_STATUS, &drv_status_raw);
+
+    if (status != TMC2209_OK)
+    {
+        return status;
+    }
+
+    drv_status->stst = (bool)(drv_status_raw & TMC2209_DRV_STATUS_STST_Msk);
+    drv_status->stealth = (bool)(drv_status_raw & TMC2209_DRV_STATUS_STEALTH_Msk);
+    drv_status->cs_actual = (uint8_t)((drv_status_raw & TMC2209_DRV_STATUS_CS_ACTUAL_Msk)>>
+                            TMC2209_DRV_STATUS_CS_ACTUAL_Pos);
+    drv_status->t157 = (bool)(drv_status_raw & TMC2209_DRV_STATUS_T157_Msk);
+    drv_status->t150 = (bool)(drv_status_raw & TMC2209_DRV_STATUS_T150_Msk);
+    drv_status->t143 = (bool)(drv_status_raw & TMC2209_DRV_STATUS_T143_Msk);
+    drv_status->t120 = (bool)(drv_status_raw & TMC2209_DRV_STATUS_T120_Msk);
+    drv_status->olb = (bool)(drv_status_raw & TMC2209_DRV_STATUS_OLB_Msk);
+    drv_status->ola = (bool)(drv_status_raw & TMC2209_DRV_STATUS_OLA_Msk);
+    drv_status->s2vsb = (bool)(drv_status_raw & TMC2209_DRV_STATUS_S2VSB_Msk);
+    drv_status->s2vsa = (bool)(drv_status_raw & TMC2209_DRV_STATUS_S2VSA_Msk);
+    drv_status->s2gb = (bool)(drv_status_raw & TMC2209_DRV_STATUS_S2GB_Msk);
+    drv_status->s2ga = (bool)(drv_status_raw & TMC2209_DRV_STATUS_S2GA_Msk);
+    drv_status->ot = (bool)(drv_status_raw & TMC2209_DRV_STATUS_OT_Msk);
+    drv_status->otpw = (bool)(drv_status_raw & TMC2209_DRV_STATUS_OTPW_Msk);
 
     return TMC2209_OK;
 }
